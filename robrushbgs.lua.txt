@@ -1,26 +1,30 @@
 --=============================================================
---  BGS CLIENT  —  v2.3.0  (Delta / mobile, complete build)
+--  BGS CLIENT  —  v2.3.1  (Delta / mobile, FIXED BUILD)
 --=============================================================
-local VERSION = "2.3.0"
+local VERSION = "2.3.1"
 
 local Players    = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UIS        = game:GetService("UserInputService")
 local Tween      = game:GetService("TweenService")
 local Lighting   = game:GetService("Lighting")
-
-local okVU, VU = pcall(function() return game:GetService("VirtualUser") end)
-if not okVU then VU = nil end
+local Teleport   = game:GetService("TeleportService")
 
 local LP = Players.LocalPlayer
 repeat task.wait() until workspace.CurrentCamera
 local CAM = workspace.CurrentCamera
 local VG  = (getgenv and getgenv()) or _G
 
-local FILTER_EXCLUDE = Enum.RaycastFilterType.Exclude or Enum.RaycastFilterType.Blacklist
+local FILTER_EXCLUDE
+do
+	local ok, v = pcall(function() return Enum.RaycastFilterType.Exclude end)
+	FILTER_EXCLUDE = ok and v or Enum.RaycastFilterType.Blacklist
+end
 
-pcall(function() if VG.BGS and VG.BGS._destroy then VG.BGS._destroy() end end)
+local destroy  -- forward declare
+
 pcall(function() RunService:UnbindFromRenderStep("BGS_AIM") end)
+pcall(function() if VG.BGS and VG.BGS._destroy then VG.BGS._destroy() end end)
 
 local CONNS = {}
 local function conn(c) table.insert(CONNS, c) return c end
@@ -47,7 +51,9 @@ local FONT_BOLD = Enum.Font.GothamBold
 --=============================================================
 local function new(class, props, parent)
 	local o = Instance.new(class)
-	for k, v in pairs(props or {}) do o[k] = v end
+	for k, v in pairs(props or {}) do
+		pcall(function() o[k] = v end)
+	end
 	if parent then o.Parent = parent end
 	return o
 end
@@ -75,15 +81,20 @@ local function gradient(obj, c1, c2, rot)
 	return obj
 end
 
+local function isPress(i)
+	return i.UserInputType == Enum.UserInputType.MouseButton1
+		or i.UserInputType == Enum.UserInputType.Touch
+end
+
 --=============================================================
---  GUI PARENT
+--  GUI PARENT  (Delta-safe)
 --=============================================================
 local function resolveGui()
 	local ok, hui = pcall(function() return gethui and gethui() end)
 	if ok and hui then return hui end
-	ok, hui = pcall(function() return game:GetService("CoreGui") end)
+	ok, hui = pcall(function() return LP:WaitForChild("PlayerGui", 5) end)
 	if ok and hui then return hui end
-	return LP:WaitForChild("PlayerGui")
+	return game:GetService("CoreGui")
 end
 
 local gui = new("ScreenGui", {
@@ -155,6 +166,7 @@ local function toast(msg, col)
 	}, box)
 
 	task.delay(2.4, function()
+		if not box.Parent then return end
 		local t = Tween:Create(box, TweenInfo.new(0.25), { BackgroundTransparency = 1 })
 		t:Play()
 		t.Completed:Once(function() box:Destroy() end)
@@ -271,26 +283,29 @@ local closeBtn = corner(new("TextButton", {
 	ZIndex = 43,
 }, header), 8)
 
--- drag window (mobile friendly)
+-- drag (skala-aware, aman di mobile)
 do
-	local dragging, offX, offY = false, 0, 0
+	local dragging, startPos, startWin = false, nil, nil
 	header.InputBegan:Connect(function(i)
-		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+		if isPress(i) then
 			dragging = true
-			local p = i.Position
-			offX = win.AbsolutePosition.X - p.X
-			offY = win.AbsolutePosition.Y - p.Y
+			startPos = Vector2.new(i.Position.X, i.Position.Y)
+			startWin = Vector2.new(win.AbsolutePosition.X, win.AbsolutePosition.Y)
 		end
 	end)
 	conn(UIS.InputChanged:Connect(function(i)
-		if not dragging then return end
-		if i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch then
-			win.Position = UDim2.fromOffset(i.Position.X + offX, i.Position.Y + offY)
+		if not dragging or not startPos then return end
+		if i.UserInputType == Enum.UserInputType.MouseMovement
+			or i.UserInputType == Enum.UserInputType.Touch then
+			local s = math.max(uiScale.Scale, 0.01)
+			local d = (Vector2.new(i.Position.X, i.Position.Y) - startPos) / s
+			win.Position = UDim2.fromOffset(startWin.X + d.X, startWin.Y + d.Y)
 		end
 	end))
 	conn(UIS.InputEnded:Connect(function(i)
-		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+		if isPress(i) then
 			dragging = false
+			startPos = nil
 		end
 	end))
 end
@@ -327,6 +342,7 @@ local holder = new("Frame", {
 }, win)
 
 local pages, tabs = {}, {}
+local TAB_IDS = { "aim", "esp", "player", "misc" }
 
 local function makePage(id)
 	local page = new("ScrollingFrame", {
@@ -335,16 +351,16 @@ local function makePage(id)
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		CanvasSize = UDim2.new(),
-		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		ScrollBarThickness = 4,
 		ScrollBarImageColor3 = ACCENT,
 		ScrollBarImageTransparency = 0.4,
 		ScrollingDirection = Enum.ScrollingDirection.Y,
 		ScrollingEnabled = true,
-		ElasticBehavior = Enum.ElasticBehavior.WhenScrollable,
 		Visible = false,
 		ZIndex = 42,
 	}, holder)
+	pcall(function() page.AutomaticCanvasSize = Enum.AutomaticSize.Y end)
+	pcall(function() page.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable end)
 	pad(page, 10, 8, 10, 40)
 	new("UIListLayout", {
 		Padding = UDim.new(0, 6),
@@ -369,18 +385,21 @@ local function makeTab(id, label)
 	return btn
 end
 
+-- indikator dihitung deterministik, bukan dari AbsolutePosition
 local function selectTab(id)
 	for tid, page in pairs(pages) do page.Visible = (tid == id) end
 	for tid, btn in pairs(tabs) do
 		btn.TextColor3 = (tid == id) and ACCENT or MUTED
 	end
-	local btn = tabs[id]
-	if btn then
-		Tween:Create(tabIndicator, TweenInfo.new(0.16, Enum.EasingStyle.Quad), {
-			Position = UDim2.fromOffset(btn.AbsolutePosition.X - tabBar.AbsolutePosition.X, 32),
-			Size = UDim2.new(0, btn.AbsoluteSize.X, 0, 2),
-		}):Play()
-	end
+	local idx = table.find(TAB_IDS, id)
+	if not idx then return end
+	local slot = (WIN_W - 16) / #TAB_IDS
+	local x = 8 + (idx - 1) * slot + 2
+	local w = slot - 2
+	Tween:Create(tabIndicator, TweenInfo.new(0.16, Enum.EasingStyle.Quad), {
+		Position = UDim2.fromOffset(x, 32),
+		Size = UDim2.fromOffset(w, 2),
+	}):Play()
 end
 
 --=============================================================
@@ -570,7 +589,8 @@ local function slider(parent, label, min, max, default, decimals, callback)
 	end
 
 	local function fromX(x)
-		local abs, w = track.AbsolutePosition.X, math.max(track.AbsoluteSize.X, 1)
+		local abs = track.AbsolutePosition.X
+		local w = math.max(track.AbsoluteSize.X, 1)
 		set(min + (max - min) * math.clamp((x - abs) / w, 0, 1))
 	end
 
@@ -586,17 +606,13 @@ local function slider(parent, label, min, max, default, decimals, callback)
 	end
 
 	hit.InputBegan:Connect(function(i)
-		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-			beginDrag(i.Position.X)
-		end
+		if isPress(i) then beginDrag(i.Position.X) end
 	end)
 	hit.InputChanged:Connect(function(i)
 		if dragging and i.UserInputType == Enum.UserInputType.Touch then fromX(i.Position.X) end
 	end)
 	hit.InputEnded:Connect(function(i)
-		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-			endDrag()
-		end
+		if isPress(i) then endDrag() end
 	end)
 	conn(UIS.InputChanged:Connect(function(i)
 		if dragging and i.UserInputType == Enum.UserInputType.MouseMovement then fromX(i.Position.X) end
@@ -679,8 +695,8 @@ end
 --=============================================================
 local function clearEsp(plr)
 	local bb = espCache[plr]
-	if bb then bb:Destroy() end
 	espCache[plr] = nil
+	if bb then pcall(function() bb:Destroy() end) end
 end
 
 local function buildEsp(plr)
@@ -709,7 +725,7 @@ local function buildEsp(plr)
 		TextStrokeTransparency = 0.4,
 	}, bb)
 
-	new("Frame", {
+	local barBg = new("Frame", {
 		Size = UDim2.new(1, 0, 0, 4),
 		Position = UDim2.fromOffset(0, 16),
 		BackgroundColor3 = Color3.fromRGB(30, 34, 40),
@@ -720,7 +736,7 @@ local function buildEsp(plr)
 		Size = UDim2.fromScale(1, 1),
 		BackgroundColor3 = ACCENT,
 		BorderSizePixel = 0,
-	}, bb:FindFirstChildOfClass("Frame"))
+	}, barBg)
 
 	local distLbl = new("TextLabel", {
 		Size = UDim2.new(1, 0, 0, 12),
@@ -739,9 +755,12 @@ local function buildEsp(plr)
 		while espCache[plr] == bb do
 			if not bb.Parent or not bb.Adornee then break end
 			nameLbl.Visible = state.espName
-			fill.Parent.Visible = state.espHealth
+			barBg.Visible = state.espHealth
 			distLbl.Visible = state.espDist
-			fill.Size = UDim2.fromScale(math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1), 1)
+			if hum.Parent then
+				fill.Size = UDim2.fromScale(
+					math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1), 1)
+			end
 			if state.espDist then
 				local d = (hrp.Position - CAM.CFrame.Position).Magnitude
 				distLbl.Text = string.format("%d m", math.floor(d))
@@ -760,14 +779,21 @@ local function refreshEsp()
 end
 
 conn(Players.PlayerAdded:Connect(function(plr)
-	if state.esp then
-		plr.CharacterAdded:Connect(function()
-			task.wait(1)
-			if state.esp then buildEsp(plr) end
-		end)
-	end
+	plr.CharacterAdded:Connect(function()
+		clearEsp(plr)
+		task.wait(1)
+		if state.esp then buildEsp(plr) end
+	end)
 end))
 conn(Players.PlayerRemoving:Connect(clearEsp))
+
+for _, plr in ipairs(Players:GetPlayers()) do
+	plr.CharacterAdded:Connect(function()
+		clearEsp(plr)
+		task.wait(1)
+		if state.esp then buildEsp(plr) end
+	end)
+end
 
 --=============================================================
 --  AIMBOT
@@ -801,134 +827,3 @@ local function getTarget()
 					end
 				end
 			end
-		end
-	end
-	return best
-end
-
-RunService:BindToRenderStep("BGS_AIM", Enum.RenderPriority.Camera.Value, function(dt)
-	if not state.aim or not aiming then return end
-	local target = getTarget()
-	if not target then return end
-	local goal = CFrame.lookAt(CAM.CFrame.Position, target.Position)
-	local alpha = math.clamp(dt * (12 / math.max(state.smooth, 1)), 0, 1)
-	CAM.CFrame = CAM.CFrame:Lerp(goal, alpha)
-end)
-
--- hold button (mobile)
-local holdBtn = corner(new("TextButton", {
-	Size = UDim2.fromOffset(64, 64),
-	Position = UDim2.new(1, -84, 1, -170),
-	BackgroundColor3 = BG,
-	BackgroundTransparency = 0.15,
-	Text = "AIM",
-	TextColor3 = ACCENT,
-	Font = FONT_BOLD,
-	TextSize = 11,
-	AutoButtonColor = false,
-	BorderSizePixel = 0,
-	ZIndex = 55,
-}, gui), 32)
-stroke(holdBtn, ACCENT, 1.5, 0.3)
-
-holdBtn.InputBegan:Connect(function(i)
-	if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-		aiming = true
-		holdBtn.BackgroundColor3 = ACCENT_DIM
-	end
-end)
-holdBtn.InputEnded:Connect(function(i)
-	if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-		aiming = false
-		holdBtn.BackgroundColor3 = BG
-	end
-end)
-
---=============================================================
---  PLAYER / MISC
---=============================================================
-local function hum()
-	local char = LP.Character
-	return char and char:FindFirstChildOfClass("Humanoid")
-end
-
-conn(UIS.JumpRequest:Connect(function()
-	if state.infJump then
-		local h = hum()
-		if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end
-	end
-end))
-
-local FB = {
-	Brightness = Lighting.Brightness,
-	ClockTime = Lighting.ClockTime,
-	Ambient = Lighting.Ambient,
-	OutdoorAmbient = Lighting.OutdoorAmbient,
-	FogEnd = Lighting.FogEnd,
-}
-
-local function setFullbright(on)
-	if on then
-		Lighting.Brightness = 3
-		Lighting.ClockTime = 14
-		Lighting.Ambient = Color3.fromRGB(160, 160, 160)
-		Lighting.OutdoorAmbient = Color3.fromRGB(160, 160, 160)
-		Lighting.FogEnd = 1e5
-	else
-		for k, v in pairs(FB) do Lighting[k] = v end
-	end
-end
-
---=============================================================
---  BUILD PAGES
---=============================================================
-local aimPage = makePage("aim")
-section(aimPage, "aimbot")
-toggle(aimPage, "Aimbot Enabled", false, function(v) state.aim = v end)
-slider(aimPage, "Field of View", 20, 600, 140, 0, function(v) state.fov = v end)
-slider(aimPage, "Smoothness", 1, 30, 6, 0, function(v) state.smooth = v end)
-dropdown(aimPage, "Aim Part", { "Head", "HumanoidRootPart", "UpperTorso" }, "Head", function(v) state.part = v end)
-toggle(aimPage, "Team Check", true, function(v) state.team = v end)
-toggle(aimPage, "Wall Check", false, function(v) state.wall = v end)
-
-local espPage = makePage("esp")
-section(espPage, "esp")
-toggle(espPage, "ESP Enabled", false, function(v) state.esp = v; refreshEsp() end)
-toggle(espPage, "Show Name", true, function(v) state.espName = v end)
-toggle(espPage, "Show Health", true, function(v) state.espHealth = v end)
-toggle(espPage, "Show Distance", false, function(v) state.espDist = v end)
-
-local plrPage = makePage("player")
-section(plrPage, "movement")
-slider(plrPage, "Walk Speed", 16, 300, 16, 0, function(v)
-	local h = hum()
-	if h then h.WalkSpeed = v end
-end)
-slider(plrPage, "Jump Power", 50, 300, 50, 0, function(v)
-	local h = hum()
-	if h then h.JumpPower = v end
-end)
-toggle(plrPage, "Infinite Jump", false, function(v) state.infJump = v end)
-
-local miscPage = makePage("misc")
-section(miscPage, "visual")
-toggle(miscPage, "Fullbright", false, function(v) state.fullbright = v; setFullbright(v) end)
-section(miscPage, "client")
-button(miscPage, "Rejoin Server", function()
-	game:GetService("TeleportService"):Teleport(game.PlaceId, LP)
-end)
-button(miscPage, "Unload BGS", function() destroy() end)
-new("TextLabel", {
-	Size = UDim2.new(1, 0, 0, 30),
-	BackgroundTransparency = 1,
-	Text = "BGS v" .. VERSION .. " · Venice",
-	TextColor3 = MUTED,
-	Font = FONT,
-	TextSize = 10,
-}, miscPage)
-
---=============================================================
---  WIRE TABS
---=============================================================
-for _, id in ipairs({ "aim", "esp", "player", "misc" }) do
-	tabs[id].Mouse
